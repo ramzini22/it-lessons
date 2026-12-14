@@ -1,3 +1,47 @@
+@font-face {
+  font-family: Outfit;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/outfit.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: Fraunces;
+  font-style: italic;
+  font-weight: 500 700;
+  font-display: swap;
+  src: url("/fonts/fraunces-italic-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: Fraunces;
+  font-style: italic;
+  font-weight: 500 700;
+  font-display: swap;
+  src: url("/fonts/fraunces-italic-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: Fraunces;
+  font-style: normal;
+  font-weight: 500 700;
+  font-display: swap;
+  src: url("/fonts/fraunces-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: Fraunces;
+  font-style: normal;
+  font-weight: 500 700;
+  font-display: swap;
+  src: url("/fonts/fraunces-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 *,
 *::before,
 *::after {
@@ -480,6 +524,27 @@ textarea:user-invalid {
   font-weight: 600;
 }
 
+.consent {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  column-gap: 10px;
+  row-gap: 6px;
+  align-items: start;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.consent input {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  margin: 1px 0 0;
+  padding: 0;
+  accent-color: var(--clay-dark);
+}
+
+.consent .err { grid-column: 2; }
+
 .fine,
 .form-status {
   color: var(--muted);
@@ -522,6 +587,84 @@ textarea:user-invalid {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px 18px;
+}
+
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0;
+}
+
+.legal {
+  width: min(740px, calc(100% - 32px));
+  margin: 36px auto 64px;
+}
+
+.legal h1 {
+  margin: 0 0 8px;
+  font-size: clamp(36px, 5vw, 56px);
+  line-height: 1.02;
+}
+
+.legal-sub {
+  margin: 0 0 8px;
+  font-family: Fraunces, "Iowan Old Style", Palatino, Georgia, serif;
+  font-size: clamp(22px, 3vw, 28px);
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+}
+
+.legal-date {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.legal h2 {
+  margin: 32px 0 12px;
+  font-size: clamp(22px, 3vw, 28px);
+  line-height: 1.2;
+}
+
+.legal p,
+.legal li {
+  color: var(--ink-soft);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.legal p + p { margin-top: 12px; }
+
+.legal ul {
+  margin: 10px 0 0;
+  padding-left: 1.2em;
+}
+
+.legal li + li { margin-top: 6px; }
+
+.reqs {
+  display: grid;
+  gap: 14px;
+  margin: 8px 0 0;
+  padding: 18px 18px 8px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--card);
+}
+
+.reqs div { margin: 0 0 4px; }
+
+.reqs dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.reqs dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .lesson-card {
@@ -609,6 +752,7 @@ textarea:focus-visible {
 
 @media (min-width: 700px) {
   .wrap { width: min(1120px, calc(100% - 48px)); }
+  .legal { width: min(740px, calc(100% - 48px)); }
   .grid-2,
   .meta { grid-template-columns: 1fr 1fr; }
   .formats { grid-template-columns: 1fr 1fr; }

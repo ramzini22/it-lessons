@@ -75,7 +75,7 @@
           "provider": { "@id": "#ramil" },
           "areaServed": "Любой город",
           "availableLanguage": "ru",
-          "termsOfService": "Онлайн, один на один",
+          "termsOfService": "https://it-lessons.passimx.com/oferta",
           "offers": [
             {
               "@type": "Offer",
@@ -123,9 +123,6 @@
     }
   </script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,520;0,9..144,640;1,9..144,520&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -330,7 +327,13 @@
               <textarea name="comment" required maxlength="1000" rows="4" placeholder="Тема и цель: чему научиться и к чему идёте"></textarea>
               <span class="err" data-for="comment"></span>
             </label>
-            <p class="fine">Заявку вижу только я. Свяжусь с вами в Максе.</p>
+            <label class="consent">
+              <input id="consent" name="consent" type="checkbox" value="yes" required>
+              <span>Я соглашаюсь на обработку моих персональных данных из этой заявки, чтобы со мной связались и договорились о занятии. Что хранится, как долго и как отозвать согласие — в <a href="/privacy">политике обработки персональных данных</a>.</span>
+              <span class="err" data-for="consent"></span>
+            </label>
+            <p class="fine">Галочка не заменяет оферту: договор возникает при оплате. Если заниматься будет ребёнок, заявку заполняет родитель или другой законный представитель.</p>
+            <p class="fine">Заявку вижу только я. Свяжусь с вами в Максе. Условия занятий — в <a href="/oferta">публичной оферте</a>.</p>
             <button class="btn btn-primary" type="submit">Отправить заявку</button>
             <p class="form-status" id="form-status" role="status"></p>
           </form>
@@ -350,7 +353,7 @@
   <footer class="footer">
     <div class="wrap footer-row">
       <p>Рамиль. Уроки по IT. <a href="tel:+79172817235">+7&nbsp;917&nbsp;281-72-35</a>, Макс</p>
-      <a href="#book">Записаться</a>
+      <p class="footer-links"><a href="/oferta">Оферта</a><a href="/privacy">Персональные данные</a><a href="#book">Записаться</a></p>
     </div>
   </footer>
   <script src="/app.js"></script>

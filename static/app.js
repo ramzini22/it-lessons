@@ -93,6 +93,7 @@
       day: form.elements.day.value,
       time_slot: form.elements.time_slot.value,
       comment: form.elements.comment.value,
+      consent: form.elements.consent.checked ? "yes" : "",
       gotcha: form.elements.gotcha.value
     };
 

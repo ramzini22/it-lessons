@@ -38,6 +38,9 @@ TIME_SLOTS = (
     "15:00–18:00",
     "18:00–21:00",
 )
+# Дата редакции на странице /privacy. Меняется вместе с текстом политики.
+POLICY_VERSION = "2026-12-15"
+RATE_WINDOW_SECONDS = 600
 
 LOCK = threading.Lock()
 RATE: dict[str, list[float]] = {}
@@ -51,6 +54,7 @@ STATIC_TYPES = {
     ".webp": "image/webp",
     ".ico": "image/x-icon",
     ".txt": "text/plain; charset=utf-8",
+    ".woff2": "font/woff2",
 }
 
 
@@ -107,22 +111,26 @@ def safe_site_url(url: str) -> str:
     return f"{parsed.scheme}://{shown}"
 
 
-def public_seo(html: str, site: str) -> str:
+def public_seo(html: str, site: str, path: str = "/") -> str:
     """Каноникал, Open Graph и абсолютные адреса в разметке — только для публичного сайта."""
     if not site or "</head>" not in html:
         return html
-    page = site + "/"
+    root = site + "/"
+    page = root if path in ("", "/") else site + "/" + path.strip("/")
     person = site + "/#ramil"
     safe_page = esc(page)
+    safe_root = esc(root)
     tags = (
         f'  <link rel="canonical" href="{safe_page}">\n'
         f'  <link rel="alternate" hreflang="ru" href="{safe_page}">\n'
         f'  <link rel="alternate" hreflang="x-default" href="{safe_page}">\n'
         f'  <meta property="og:url" content="{safe_page}">\n'
         f'  <meta name="twitter:url" content="{safe_page}">\n'
-        f'  <link rel="sitemap" type="application/xml" title="Sitemap" href="{safe_page}sitemap.xml">\n'
+        f'  <link rel="sitemap" type="application/xml" title="Sitemap" href="{safe_root}sitemap.xml">\n'
     )
     html = html.replace("</head>", tags + "</head>", 1)
+    if path not in ("", "/"):
+        return html
     page_json = json.dumps(page, ensure_ascii=False)
     person_json = json.dumps(person, ensure_ascii=False)
     html = html.replace(
@@ -163,7 +171,7 @@ def clean_spaces(value: str) -> str:
 
 def allow_rate(ip: str) -> bool:
     now = time.monotonic()
-    hits = [stamp for stamp in RATE.get(ip, []) if now - stamp < 600]
+    hits = [stamp for stamp in RATE.get(ip, []) if now - stamp < RATE_WINDOW_SECONDS]
     if len(hits) >= 8:
         RATE[ip] = hits
         return False
@@ -207,6 +215,9 @@ def validate(data: dict) -> dict[str, str]:
         errors["comment"] = "Напишите, чему хотите научиться"
     elif len(comment) > 1000:
         errors["comment"] = "Комментарий длиннее 1000 символов"
+
+    if clean_spaces(data.get("consent") or "") != "yes":
+        errors["consent"] = "Нужно согласие на обработку персональных данных"
     return errors
 
 
@@ -230,6 +241,8 @@ def normalized(data: dict) -> dict:
         "day": (data.get("day") or "").strip(),
         "time_slot": (data.get("time_slot") or "").strip(),
         "comment": comment,
+        "consent": "yes",
+        "policy_version": POLICY_VERSION,
     }
 
 
@@ -266,7 +279,7 @@ def page(title: str, body: str) -> str:
   <footer class="footer">
     <div class="wrap footer-row">
       <p>Рамиль. Уроки по IT. <a href="tel:+79172817235">+7&nbsp;917&nbsp;281-72-35</a>, Макс</p>
-      <a href="/#book">Записаться</a>
+      <p class="footer-links"><a href="/oferta">Оферта</a><a href="/privacy">Персональные данные</a><a href="/#book">Записаться</a></p>
     </div>
   </footer>
 </body>
@@ -314,7 +327,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "Lessons/1.0"
 
     def log_message(self, fmt: str, *args) -> None:
-        print("%s %s" % (self.address_string(), fmt % args))
+        # IP в журнал не пишем: для заявок он не нужен и в политике не числится сохранённым.
+        print(fmt % args)
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path
@@ -415,21 +429,33 @@ class Handler(BaseHTTPRequestHandler):
         if not site:
             self.send_error_page(404)
             return
-        loc = esc(site + "/")
+        pages = (
+            ("/", "weekly", "1.0"),
+            ("/oferta", "monthly", "0.3"),
+            ("/privacy", "yearly", "0.2"),
+        )
+        items = []
+        for url_path, freq, priority in pages:
+            loc = esc(site + "/" if url_path == "/" else site + url_path)
+            items.append(
+                "  <url>\n"
+                f"    <loc>{loc}</loc>\n"
+                f"    <changefreq>{freq}</changefreq>\n"
+                f"    <priority>{priority}</priority>\n"
+                "  </url>\n"
+            )
         xml = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-            "  <url>\n"
-            f"    <loc>{loc}</loc>\n"
-            "    <changefreq>weekly</changefreq>\n"
-            "    <priority>1.0</priority>\n"
-            "  </url>\n"
-            "</urlset>\n"
+            + "".join(items)
+            + "</urlset>\n"
         )
         self.send_bytes(200, xml.encode("utf-8"), "application/xml; charset=utf-8")
 
     def static(self, path: str) -> None:
-        rel = "index.html" if path == "/" else path.lstrip("/")
+        rel = "index.html" if path == "/" else path.lstrip("/").rstrip("/")
+        if path != "/" and not Path(rel).suffix:
+            rel += ".html"
         target = (STATIC / rel).resolve()
         if not target.is_relative_to(STATIC.resolve()) or target.suffix.lower() not in STATIC_TYPES:
             self.send_error_page(404)
@@ -437,10 +463,14 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_file():
             self.send_error_page(404)
             return
-        if target.name == "index.html":
+        if target.suffix.lower() == ".html":
+            page_path = "/oferta" if target.name == "oferta.html" else path
+            if target.name == "index.html":
+                page_path = "/"
             body = public_seo(
                 target.read_text(encoding="utf-8"),
                 load_config()["site_url"],
+                page_path,
             ).encode("utf-8")
         else:
             body = target.read_bytes()
@@ -482,8 +512,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; "
-            "style-src 'self' https://fonts.googleapis.com; "
-            "font-src https://fonts.gstatic.com; "
+            "style-src 'self'; "
+            "font-src 'self'; "
             "script-src 'self'; "
             "img-src 'self'; "
             "base-uri 'self'; "
