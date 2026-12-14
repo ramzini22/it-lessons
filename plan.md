@@ -34,6 +34,8 @@ docker pull ghcr.io/ramzini22/it-lessons:latest
 
 Порт и адрес можно задать в `config.json` (образец: `config.example.json`) или переменными `HOST` и `PORT`. В контейнере сервер слушает `0.0.0.0`, часовой пояс `Asia/Irkutsk` (UTC+8). Другой пояс — переменная `TZ` в `docker-compose.yml`.
 
+Публичный адрес для поисковиков — `https://it-lessons.passimx.com`. Он задан переменной `SITE_URL` в `Dockerfile` и в `docker-compose.yml`: эти файлы в git, а `config.json` нет и в образ не копируется. Без `https://` в начале сервер адрес не принимает. `config.json` на компьютере может повторить тот же `site_url` для запуска через `python3 server.py`. Тогда в выдаче есть canonical, hreflang, `og:url` и карта сайта.
+
 ## Чеклист
 
 - [x] Главная: опыт, пять форматов, шаги, форма
@@ -46,6 +48,7 @@ docker pull ghcr.io/ramzini22/it-lessons:latest
 - [x] Письма и ссылки на созвон не отправляются сайтом
 - [x] Docker: `Dockerfile` и `docker-compose.yml`
 - [x] GitHub Actions: при push образ собирается и пушится в ghcr.io
+- [x] Мета-теги, разметка schema.org, robots.txt; sitemap и canonical после `SITE_URL`
 - [ ] Выкладка на хостинг
 - [ ] Позже: автоматическая отправка сообщения и ссылки на созвон
 
@@ -61,6 +64,7 @@ docker pull ghcr.io/ramzini22/it-lessons:latest
 - Опыт в тексте: 5 лет в IT, проекты для Совкомбанка и застройщика Брусника, системы DevOps и CI/CD.
 - Занятия онлайн, город любой.
 - После заявки Рамиль пишет ученику в Макс сам. На сайте для связи указан +7 917 281-72-35.
+- В `<head>` главной: title, description, keywords, автор, язык, robots для Google, Bing, Yahoo, DuckDuckGo и Яндекса, Open Graph, Twitter Card и JSON-LD (сайт, преподаватель, услуга и пять цен). Страницы ошибок помечены `noindex`. Картинку для соцсетей не ставил: фото нет, а значок SVG поисковики почти не берут.
 
 ## Вне этой версии
 
@@ -76,5 +80,5 @@ docker pull ghcr.io/ramzini22/it-lessons:latest
 - `server.py` — раздача страницы и приём формы
 - `static/index.html`, `static/styles.css`, `static/app.js` — сайт
 - `static/favicon.svg` — значок
-- `config.example.json` — адрес и порт
+- `config.example.json` — адрес, порт и публичный `site_url`
 - `data/bookings.jsonl` — появляется после первой заявки

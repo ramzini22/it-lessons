@@ -4,7 +4,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HOST=0.0.0.0 \
     PORT=8787 \
-    TZ=Asia/Irkutsk
+    TZ=Asia/Irkutsk \
+    SITE_URL=https://it-lessons.passimx.com
 
 WORKDIR /app
 

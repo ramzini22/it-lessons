@@ -62,7 +62,7 @@ def as_int(value, fallback: int) -> int:
 
 
 def load_config() -> dict:
-    cfg = {"host": "127.0.0.1", "port": 8787}
+    cfg = {"host": "127.0.0.1", "port": 8787, "site_url": ""}
     if CONFIG_PATH.exists():
         try:
             loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -74,11 +74,77 @@ def load_config() -> dict:
                 cfg["host"] = str(loaded["host"]).strip()
             if "port" in loaded:
                 cfg["port"] = as_int(loaded["port"], cfg["port"])
+            if str(loaded.get("site_url") or "").strip():
+                cfg["site_url"] = safe_site_url(str(loaded["site_url"]))
     if os.environ.get("HOST", "").strip():
         cfg["host"] = os.environ["HOST"].strip()
     if os.environ.get("PORT"):
         cfg["port"] = as_int(os.environ["PORT"], cfg["port"])
+    if os.environ.get("SITE_URL", "").strip():
+        cfg["site_url"] = safe_site_url(os.environ["SITE_URL"])
     return cfg
+
+
+def safe_site_url(url: str) -> str:
+    """Публичный адрес сайта без хвоста. Локальный адрес в каноникал не попадает."""
+    raw = (url or "").strip().rstrip("/")
+    if not raw or len(raw) > 200 or any(ch.isspace() or ch in "<>\"'\\" for ch in raw):
+        return ""
+    parsed = urlparse(raw)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return ""
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return ""
+    host = parsed.hostname.lower()
+    if host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or host.endswith(".local"):
+        return ""
+    shown = f"[{host}]" if ":" in host else host
+    if parsed.port and not (
+        (parsed.scheme == "https" and parsed.port == 443)
+        or (parsed.scheme == "http" and parsed.port == 80)
+    ):
+        shown += f":{parsed.port}"
+    return f"{parsed.scheme}://{shown}"
+
+
+def public_seo(html: str, site: str) -> str:
+    """Каноникал, Open Graph и абсолютные адреса в разметке — только для публичного сайта."""
+    if not site or "</head>" not in html:
+        return html
+    page = site + "/"
+    person = site + "/#ramil"
+    safe_page = esc(page)
+    tags = (
+        f'  <link rel="canonical" href="{safe_page}">\n'
+        f'  <link rel="alternate" hreflang="ru" href="{safe_page}">\n'
+        f'  <link rel="alternate" hreflang="x-default" href="{safe_page}">\n'
+        f'  <meta property="og:url" content="{safe_page}">\n'
+        f'  <meta name="twitter:url" content="{safe_page}">\n'
+        f'  <link rel="sitemap" type="application/xml" title="Sitemap" href="{safe_page}sitemap.xml">\n'
+    )
+    html = html.replace("</head>", tags + "</head>", 1)
+    page_json = json.dumps(page, ensure_ascii=False)
+    person_json = json.dumps(person, ensure_ascii=False)
+    html = html.replace(
+        '"@type": "WebSite",\n          "name": "Уроки по IT — Рамиль",',
+        '"@type": "WebSite",\n          "@id": '
+        + page_json
+        + ",\n          \"url\": "
+        + page_json
+        + ',\n          "name": "Уроки по IT — Рамиль",',
+        1,
+    )
+    html = html.replace(
+        '"@type": "Person",\n          "@id": "#ramil",',
+        '"@type": "Person",\n          "@id": ' + person_json + ",\n          \"url\": " + page_json + ",",
+        1,
+    )
+    html = html.replace(
+        '"provider": { "@id": "#ramil" },',
+        '"url": ' + page_json + ",\n          \"provider\": { \"@id\": " + person_json + " },",
+        1,
+    )
+    return html
 
 
 def esc(value: str) -> str:
@@ -255,6 +321,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             self.send_error_page(404)
             return
+        if path == "/robots.txt":
+            self.robots()
+            return
+        if path == "/sitemap.xml":
+            self.sitemap()
+            return
         self.static(path)
 
     def do_POST(self) -> None:
@@ -320,6 +392,42 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_html(status, error_page(errors))
 
+    def robots(self) -> None:
+        site = load_config()["site_url"]
+        lines = [
+            "User-agent: *",
+            "Allow: /",
+            "",
+            "User-agent: Yandex",
+            "Allow: /",
+            "",
+            "User-agent: Googlebot",
+            "Allow: /",
+            "",
+        ]
+        if site:
+            lines.append(f"Sitemap: {site}/sitemap.xml")
+            lines.append("")
+        self.send_bytes(200, "\n".join(lines).encode("utf-8"), "text/plain; charset=utf-8")
+
+    def sitemap(self) -> None:
+        site = load_config()["site_url"]
+        if not site:
+            self.send_error_page(404)
+            return
+        loc = esc(site + "/")
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            "  <url>\n"
+            f"    <loc>{loc}</loc>\n"
+            "    <changefreq>weekly</changefreq>\n"
+            "    <priority>1.0</priority>\n"
+            "  </url>\n"
+            "</urlset>\n"
+        )
+        self.send_bytes(200, xml.encode("utf-8"), "application/xml; charset=utf-8")
+
     def static(self, path: str) -> None:
         rel = "index.html" if path == "/" else path.lstrip("/")
         target = (STATIC / rel).resolve()
@@ -329,7 +437,13 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_file():
             self.send_error_page(404)
             return
-        body = target.read_bytes()
+        if target.name == "index.html":
+            body = public_seo(
+                target.read_text(encoding="utf-8"),
+                load_config()["site_url"],
+            ).encode("utf-8")
+        else:
+            body = target.read_bytes()
         self.send_response(200)
         self.common_headers()
         self.send_header("Content-Type", STATIC_TYPES[target.suffix.lower()])
@@ -338,15 +452,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_html(self, status: int, html: str) -> None:
-        body = html.encode("utf-8")
+    def send_bytes(self, status: int, body: bytes, content_type: str) -> None:
         self.send_response(status)
         self.common_headers()
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)
+
+    def send_html(self, status: int, html: str) -> None:
+        self.send_bytes(status, html.encode("utf-8"), "text/html; charset=utf-8")
 
     def send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
