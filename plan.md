@@ -16,6 +16,20 @@ docker compose up --build -d
 
 Остановить контейнер: `docker compose down`. Сайт в обоих случаях: http://127.0.0.1:8787
 
+После push в GitHub Actions собирает образ и сохраняет его в GitHub Container Registry:
+
+```text
+ghcr.io/ramzini22/it-lessons:latest
+```
+
+`latest` обновляется с ветки по умолчанию. У каждого коммита свой тег `sha-…`, у ветки — тег с её именем. Скачать:
+
+```bash
+docker pull ghcr.io/ramzini22/it-lessons:latest
+```
+
+Если job упадёт с 403, в репозитории: Settings → Actions → General → Workflow permissions → Read and write permissions.
+
 Заявки: `data/bookings.jsonl` (одна JSON-строка на заявку). Каталог `data/` в git не входит. В Docker эта папка смонтирована в контейнер, файл остаётся на компьютере.
 
 Порт и адрес можно задать в `config.json` (образец: `config.example.json`) или переменными `HOST` и `PORT`. В контейнере сервер слушает `0.0.0.0`, часовой пояс `Asia/Irkutsk` (UTC+8). Другой пояс — переменная `TZ` в `docker-compose.yml`.
@@ -31,6 +45,7 @@ docker compose up --build -d
 - [x] Связь: +7 917 281-72-35, Макс, без фото
 - [x] Письма и ссылки на созвон не отправляются сайтом
 - [x] Docker: `Dockerfile` и `docker-compose.yml`
+- [x] GitHub Actions: при push образ собирается и пушится в ghcr.io
 - [ ] Выкладка на хостинг
 - [ ] Позже: автоматическая отправка сообщения и ссылки на созвон
 
@@ -57,6 +72,7 @@ docker compose up --build -d
 ## Файлы
 
 - `Dockerfile`, `docker-compose.yml`, `docker-entrypoint.sh` — запуск в контейнере
+- `.github/workflows/docker.yml` — сборка и сохранение образа при push
 - `server.py` — раздача страницы и приём формы
 - `static/index.html`, `static/styles.css`, `static/app.js` — сайт
 - `static/favicon.svg` — значок
