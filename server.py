@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""Сайт записи на IT-уроки. Заявки пишутся в файл, сообщения Рамиль отправляет сам."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parent
+STATIC = ROOT / "static"
+DATA = ROOT / "data"
+BOOKINGS = DATA / "bookings.jsonl"
+CONFIG_PATH = ROOT / "config.json"
+
+FORMATS = {
+    "lesson": "Один урок",
+    "week": "Неделя уроков",
+    "month": "Месяц уроков",
+    "task": "Помощь с задачей",
+    "consult": "Консультация",
+}
+
+NAME_RE = re.compile(r"^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё \-']{1,79}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PHONE_RE = re.compile(r"^[0-9+()\-\s]{7,22}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+TIME_SLOTS = (
+    "09:00–12:00",
+    "12:00–15:00",
+    "15:00–18:00",
+    "18:00–21:00",
+)
+
+LOCK = threading.Lock()
+RATE: dict[str, list[float]] = {}
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".txt": "text/plain; charset=utf-8",
+}
+
+
+def as_int(value, fallback: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def load_config() -> dict:
+    cfg = {"host": "127.0.0.1", "port": 8787}
+    if CONFIG_PATH.exists():
+        try:
+            loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"config.json не прочитан: {exc}", flush=True)
+            loaded = {}
+        if isinstance(loaded, dict):
+            if str(loaded.get("host") or "").strip():
+                cfg["host"] = str(loaded["host"]).strip()
+            if "port" in loaded:
+                cfg["port"] = as_int(loaded["port"], cfg["port"])
+    if os.environ.get("HOST", "").strip():
+        cfg["host"] = os.environ["HOST"].strip()
+    if os.environ.get("PORT"):
+        cfg["port"] = as_int(os.environ["PORT"], cfg["port"])
+    return cfg
+
+
+def esc(value: str) -> str:
+    return (
+        str(value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def clean_spaces(value: str) -> str:
+    return re.sub(r"\s+", " ", (value or "").replace("\x00", "")).strip()
+
+
+def allow_rate(ip: str) -> bool:
+    now = time.monotonic()
+    hits = [stamp for stamp in RATE.get(ip, []) if now - stamp < 600]
+    if len(hits) >= 8:
+        RATE[ip] = hits
+        return False
+    hits.append(now)
+    RATE[ip] = hits
+    return True
+
+
+def validate(data: dict) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    if clean_spaces(data.get("gotcha") or ""):
+        errors["form"] = "Заявка не принята"
+        return errors
+
+    name = clean_spaces(data.get("name") or "")
+    if not NAME_RE.fullmatch(name):
+        errors["name"] = "Напишите имя буквами, без цифр"
+
+    phone = clean_spaces(data.get("phone") or "")
+    digits = re.sub(r"\D", "", phone)
+    if not PHONE_RE.fullmatch(phone) or not 10 <= len(digits) <= 15:
+        errors["phone"] = "Проверьте телефон: нужно от 10 до 15 цифр"
+
+    email = clean_spaces(data.get("email") or "")
+    if len(email) > 120 or not EMAIL_RE.fullmatch(email):
+        errors["email"] = "Проверьте почту"
+
+    if (data.get("format") or "").strip() not in FORMATS:
+        errors["format"] = "Выберите формат"
+
+    day = parse_day(data.get("day") or "")
+    today = datetime.now().astimezone().date()
+    if day is None or day < today or day > today + timedelta(days=60):
+        errors["day"] = "Выберите день в ближайшие два месяца"
+
+    if (data.get("time_slot") or "").strip() not in TIME_SLOTS:
+        errors["time_slot"] = "Выберите промежуток времени"
+
+    comment = re.sub(r"\n{3,}", "\n\n", (data.get("comment") or "").replace("\x00", "").strip())
+    if len(comment) < 2:
+        errors["comment"] = "Напишите, чему хотите научиться"
+    elif len(comment) > 1000:
+        errors["comment"] = "Комментарий длиннее 1000 символов"
+    return errors
+
+
+def parse_day(value: str):
+    value = (value or "").strip()
+    if not DATE_RE.fullmatch(value):
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def normalized(data: dict) -> dict:
+    comment = re.sub(r"\n{3,}", "\n\n", (data.get("comment") or "").replace("\x00", "").strip())
+    return {
+        "name": clean_spaces(data.get("name") or ""),
+        "phone": clean_spaces(data.get("phone") or ""),
+        "email": clean_spaces(data.get("email") or ""),
+        "format": (data.get("format") or "").strip(),
+        "day": (data.get("day") or "").strip(),
+        "time_slot": (data.get("time_slot") or "").strip(),
+        "comment": comment,
+    }
+
+
+def append_booking(record: dict) -> None:
+    DATA.mkdir(exist_ok=True)
+    line = json.dumps(record, ensure_ascii=False)
+    with LOCK:
+        with BOOKINGS.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+
+def page(title: str, body: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title}</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-row">
+      <a class="logo" href="/">Рамиль</a>
+      <nav class="nav-links" aria-label="Разделы">
+        <a href="/#formats">Форматы</a>
+        <a href="/#book">Запись</a>
+      </nav>
+    </div>
+  </header>
+  {body}
+  <footer class="footer">
+    <div class="wrap footer-row">
+      <p>Рамиль. Уроки по IT. <a href="tel:+79172817235">+7&nbsp;917&nbsp;281-72-35</a>, Макс</p>
+      <a href="/#book">Записаться</a>
+    </div>
+  </footer>
+</body>
+</html>
+"""
+
+
+def success_page() -> str:
+    body = """
+<main class="lesson-card">
+  <p class="kicker">Запись</p>
+  <h1>Заявка сохранена</h1>
+  <p class="note">Я посмотрю её и напишу вам в Макс. Можно написать и самим: <a href="tel:+79172817235">+7 917 281-72-35</a>.</p>
+  <p class="note"><a href="/">На главную</a></p>
+</main>
+"""
+    return page("Заявка сохранена", body)
+
+
+def error_page(errors: dict[str, str]) -> str:
+    items = "".join(f"<li>{esc(text)}</li>" for text in errors.values())
+    body = f"""
+<main class="lesson-card">
+  <p class="kicker">Заявка</p>
+  <h1>Проверьте поля</h1>
+  <ul>{items}</ul>
+  <p class="note"><a href="/#book">Вернуться к форме</a></p>
+</main>
+"""
+    return page("Проверьте заявку", body)
+
+
+def not_found_page() -> str:
+    body = """
+<main class="lesson-card">
+  <p class="kicker">404</p>
+  <h1>Такой страницы нет</h1>
+  <p class="note"><a href="/">На главную</a></p>
+</main>
+"""
+    return page("Страница не найдена", body)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Lessons/1.0"
+
+    def log_message(self, fmt: str, *args) -> None:
+        print("%s %s" % (self.address_string(), fmt % args))
+
+    def do_GET(self) -> None:
+        path = urlparse(self.path).path
+        if path.startswith("/api/"):
+            self.send_error_page(404)
+            return
+        self.static(path)
+
+    def do_POST(self) -> None:
+        if urlparse(self.path).path != "/api/bookings":
+            self.send_error_page(404)
+            return
+        self.booking()
+
+    def booking(self) -> None:
+        as_json = self.headers.get("Content-Type", "").startswith("application/json")
+        ip = self.client_address[0]
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if length < 0 or length > 20_000:
+            self.fail(as_json, {"form": "Слишком большая заявка"}, 400)
+            return
+        raw = self.rfile.read(length)
+        try:
+            data = decode_payload(raw, as_json)
+        except ValueError:
+            self.fail(as_json, {"form": "Не получилось прочитать заявку"}, 400)
+            return
+
+        with LOCK:
+            allowed = allow_rate(ip)
+        if not allowed:
+            self.fail(as_json, {"form": "Слишком много заявок подряд. Напишите чуть позже."}, 429)
+            return
+
+        errors = validate(data)
+        if errors:
+            self.fail(as_json, errors, 400)
+            return
+
+        fields = normalized(data)
+        record = {
+            "id": uuid.uuid4().hex,
+            "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            **fields,
+        }
+        append_booking(record)
+        print(
+            "заявка {id} {fmt} {name} {phone} {day} {slot}".format(
+                id=record["id"],
+                fmt=fields["format"],
+                name=fields["name"],
+                phone=fields["phone"],
+                day=fields["day"],
+                slot=fields["time_slot"],
+            ),
+            flush=True,
+        )
+        if as_json:
+            self.send_json(200, {"ok": True})
+        else:
+            self.send_html(200, success_page())
+
+    def fail(self, as_json: bool, errors: dict[str, str], status: int) -> None:
+        if as_json:
+            self.send_json(status, {"ok": False, "errors": errors})
+        else:
+            self.send_html(status, error_page(errors))
+
+    def static(self, path: str) -> None:
+        rel = "index.html" if path == "/" else path.lstrip("/")
+        target = (STATIC / rel).resolve()
+        if not target.is_relative_to(STATIC.resolve()) or target.suffix.lower() not in STATIC_TYPES:
+            self.send_error_page(404)
+            return
+        if not target.is_file():
+            self.send_error_page(404)
+            return
+        body = target.read_bytes()
+        self.send_response(200)
+        self.common_headers()
+        self.send_header("Content-Type", STATIC_TYPES[target.suffix.lower()])
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_html(self, status: int, html: str) -> None:
+        body = html.encode("utf-8")
+        self.send_response(status)
+        self.common_headers()
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.common_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_error_page(self, status: int) -> None:
+        self.send_html(status, not_found_page())
+
+    def common_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "style-src 'self' https://fonts.googleapis.com; "
+            "font-src https://fonts.gstatic.com; "
+            "script-src 'self'; "
+            "img-src 'self'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
+            "frame-ancestors 'none'",
+        )
+
+
+def decode_payload(raw: bytes, as_json: bool) -> dict:
+    text = raw.decode("utf-8")
+    if as_json:
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            raise ValueError("json")
+        return {key: "" if value is None else str(value) for key, value in data.items()}
+    parsed = parse_qs(text, keep_blank_values=True)
+    return {key: values[0] if values else "" for key, values in parsed.items()}
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
+def main() -> None:
+    cfg = load_config()
+    DATA.mkdir(exist_ok=True)
+    try:
+        server = Server((cfg["host"], cfg["port"]), Handler)
+    except OSError as exc:
+        raise SystemExit(f"Не удалось занять {cfg['host']}:{cfg['port']}: {exc}") from exc
+    shown = "127.0.0.1" if cfg["host"] in {"0.0.0.0", "::"} else cfg["host"]
+    print(f"Уроки Рамиля: http://{shown}:{cfg['port']}", flush=True)
+    print(f"Заявки: {BOOKINGS}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nОстановлен.", flush=True)
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
